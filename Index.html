@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="id"><head><base target="_top"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--navy:#14324a;--teal:#0f766e;--bg:#f2f5f7;--line:#d7dee5;--red:#b42318}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:#1c2b36;font:15px/1.5 'Plus Jakarta Sans',system-ui,sans-serif}
+header{background:var(--navy);color:#fff;padding:14px 18px;display:flex;justify-content:space-between;align-items:center}
+header b{font-size:20px}
+main{max-width:440px;margin:auto;padding:18px}
+main.wide{max-width:1000px}
+.box{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:14px}
+label{display:block;font-weight:600;margin-top:10px}
+input,select,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff}
+button{width:100%;margin-top:12px;padding:12px;border:0;border-radius:8px;background:var(--teal);color:#fff;font:600 15px inherit;font-family:inherit;cursor:pointer}
+button.alt{background:var(--navy)}
+button:disabled{opacity:.45}
+header button{width:auto;margin:0;padding:7px 14px;background:transparent;border:1px solid #ffffff66}
+#jam{font-size:54px;font-weight:800;color:var(--navy);text-align:center;font-variant-numeric:tabular-nums}
+.c{text-align:center}
+.merah{background:#fef3f2;border:2px solid var(--red);color:var(--red);font-weight:800;border-radius:8px;padding:12px;margin:12px 0;text-align:center}
+video{display:block;width:100%;max-height:300px;border-radius:8px;margin-top:10px;background:#000;transform:scaleX(-1)}
+img{display:block;max-width:100%;border-radius:8px;margin:10px auto 0;max-height:260px}
+nav,.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>*{flex:1;min-width:140px}
+nav button{flex:1;width:auto;margin:0 0 14px}
+.scroll{overflow-x:auto;margin-top:14px}
+table{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}
+th,td{border-bottom:1px solid var(--line);padding:8px;text-align:left}
+th{background:var(--navy);color:#fff}
+button.mini{width:auto;margin:0;padding:5px 10px;font-size:13px}
+button.hapus{background:var(--red)}
+[hidden]{display:none!important}
+</style></head><body>
+<header><b>HadirApp</b><button id="keluar" hidden onclick="keluar()">Log out</button></header>
+<main id="app"></main>
+<script>
+let token='', me, info, foto='', pos, timer, lastUsers=[];
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+// Isi dengan URL web app (berakhiran /exec) bila file ini dipasang di hosting luar
+const API_URL='https://script.google.com/macros/s/AKfycbzPDK1xN0kPSJK74WIms5f2Z7mcCNybAckXgv7OF6xYKcjMrGEUzApqDDHePmPWMwsO/exec';
+let stream;
+async function server(a,d){
+  if(window.google?.script?.run)return new Promise((ok,no)=>google.script.run.withSuccessHandler(ok).withFailureHandler(no).api(a,token,d));
+  const r=await (await fetch(API_URL,{method:'POST',body:JSON.stringify([a,token,d])})).json();
+  if(r.error)throw new Error(r.error);
+  return r.ok;
+}
+const call=(a,d={})=>server(a,d).catch(e=>{alert(e.message.replace('Error: ',''));throw e});
+const val=id=>$(id).value;
+
+function loginView(){
+  clearInterval(timer); matikan(); token=''; $('keluar').hidden=true; $('app').className='';
+  $('app').innerHTML=`<div class="box"><h2>Masuk ke akun Anda</h2>
+  <label>ID Karyawan<input id="uid" autocomplete="username"></label>
+  <label>Password<input id="pw" type="password" autocomplete="current-password"></label>
+  <button id="bl" onclick="masuk()">Masuk</button></div>`;
+}
+async function masuk(){
+  $('bl').disabled=true;
+  try{
+    me=await call('login',{id:val('uid'),password:val('pw')});
+    token=me.token; $('keluar').hidden=false;
+    me.role==='karyawan'?home():admin();
+  }catch(e){if($('bl'))$('bl').disabled=false}
+}
+async function keluar(){try{await call('logout')}catch(e){}loginView()}
+
+async function home(){
+  info=await call('home'); matikan(); foto=''; pos=null;
+  const mode=!info.in?'in':!info.out?'out':'';
+  $('app').innerHTML=`<div class="box"><h3 class="c">${esc(me.nama)} (${esc(me.id)})</h3>
+  <div id="jam"></div><div class="c">${esc(info.zona)}<br>Jadwal ${info.masuk} – ${info.pulang}<br>
+  Check In: <b>${info.in||'-'}</b> &nbsp; Check Out: <b>${info.out||'-'}</b></div>
+  <div id="telat" class="merah" hidden></div></div>
+  ${mode?`<div class="box">
+  <b>Foto selfie</b><video id="vid" autoplay playsinline muted></video><img id="pre" hidden alt="Pratinjau selfie">
+  <button class="alt" id="jepret" onclick="jepret()">Ambil foto</button><button class="alt" id="ulang" onclick="kamera()" hidden>Ulangi foto</button>
+  <label id="cadangan" hidden>Kamera langsung tidak tersedia. Ambil lewat kamera HP:<input type="file" accept="image/*" capture="user" onchange="ambil(this)"></label><p id="proses" hidden>Memproses foto…</p>
+  <p id="gps">Mencari lokasi GPS…</p>
+  <button class="alt" onclick="lokasi()">Perbarui lokasi</button>
+  <div id="boxAlasan" hidden><label>Alasan keterlambatan<textarea id="alasan" rows="3"></textarea></label></div>
+  <button id="kirim" disabled onclick="kirim('${mode}')">${mode==='in'?'Check In':'Check Out'}</button></div>`
+  :'<div class="box c">Absensi hari ini sudah lengkap. Silakan log out.</div>'}`;
+  const mulai=Date.now();
+  const tick=()=>{
+    const t=(info.detik+Math.floor((Date.now()-mulai)/1000))%86400;
+    const p=n=>String(n).padStart(2,'0');
+    $('jam').textContent=`${p(t/3600|0)}:${p(t/60%60|0)}:${p(t%60)}`;
+    const [h,m]=info.masuk.split(':').map(Number), late=(t/60|0)-(h*60+m);
+    if(mode==='in'&&late>info.toleransi){
+      $('telat').hidden=$('boxAlasan').hidden=false;
+      $('telat').textContent=`Anda Terlambat ${late/60|0} Jam ${late%60} menit`;
+    }
+  };
+  clearInterval(timer); tick(); timer=setInterval(tick,1000);
+  if(mode){lokasi();kamera()}
+}
+function siap(){$('kirim').disabled=!(foto&&pos)}
+function lokasi(){
+  pos=null; siap(); $('gps').textContent='Mencari lokasi GPS…';
+  navigator.geolocation.getCurrentPosition(p=>{
+    pos=p.coords;
+    $('gps').innerHTML=`Lokasi: <a target="_blank" href="https://maps.google.com/?q=${pos.latitude},${pos.longitude}">lihat di peta</a> (akurasi ±${Math.round(pos.accuracy)} m)`;
+    siap();
+  },()=>$('gps').textContent='Lokasi gagal diambil. Aktifkan GPS dan izinkan akses lokasi, lalu tekan Perbarui lokasi.',
+  {enableHighAccuracy:true,timeout:15000,maximumAge:30000});
+}
+function matikan(){stream?.getTracks().forEach(t=>t.stop()); stream=null}
+async function kamera(){
+  matikan(); foto=''; siap();
+  $('pre').hidden=true; $('vid').hidden=$('jepret').hidden=false; $('ulang').hidden=true;
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:640}},audio:false});
+    if(!$('vid')){s.getTracks().forEach(t=>t.stop());return}
+    matikan(); stream=s; $('vid').srcObject=s;
+  }catch(e){
+    if(!$('vid'))return;
+    $('vid').hidden=$('jepret').hidden=true; $('cadangan').hidden=false;
+  }
+}
+function simpanFoto(src,w,h){
+  const k=Math.min(1,640/Math.max(w,h)), c=document.createElement('canvas');
+  c.width=w*k; c.height=h*k;
+  c.getContext('2d').drawImage(src,0,0,c.width,c.height);
+  foto=c.toDataURL('image/jpeg',.7); $('pre').src=foto; $('pre').hidden=false; siap();
+}
+function jepret(){
+  const v=$('vid');
+  if(!v.videoWidth)return alert('Kamera belum siap, tunggu sebentar.');
+  simpanFoto(v,v.videoWidth,v.videoHeight);
+  matikan(); v.hidden=$('jepret').hidden=true; $('ulang').hidden=false;
+}
+async function ambil(el){
+  const file=el.files[0]; if(!file)return;
+  $('proses').hidden=false;
+  try{
+    const img=await createImageBitmap(file,{resizeWidth:480,resizeQuality:'medium'});
+    simpanFoto(img,img.width,img.height); img.close();
+  }catch(e){alert('Foto gagal diproses, coba ulangi.')}
+  $('proses').hidden=true;
+}
+async function kirim(mode){
+  const alasan=$('alasan')?.value||'';
+  $('kirim').disabled=true; $('kirim').textContent='Mengirim…';
+  try{
+    const jam=await call(mode,{foto,lat:pos.latitude,lng:pos.longitude,alasan});
+    alert(`Check ${mode==='in'?'In':'Out'} tersimpan pukul ${jam}`); home();
+  }catch(e){siap(); $('kirim').textContent=mode==='in'?'Check In':'Check Out'}
+}
+
+function admin(){
+  $('app').className='wide';
+  $('app').innerHTML=`<nav><button onclick="absensi()">Absensi</button><button onclick="karyawan()">Karyawan</button><button onclick="atur()">Pengaturan</button></nav><div id="isi" class="box"></div>`;
+  absensi();
+}
+async function absensi(){
+  const u=await call('users'), d=new Date();
+  $('isi').innerHTML=`<h2>Absensi</h2><div class="row">
+  <label>Bulan<input type="month" id="bln" value="${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}" onchange="muat()"></label>
+  <label>Karyawan<select id="kar" onchange="muat()"><option value="">Semua karyawan</option>${u.map(x=>`<option value="${esc(x.id)}">${esc(x.nama)}</option>`).join('')}</select></label></div>
+  <div class="row"><button onclick="unduh('pdf',this)">Unduh PDF</button><button class="alt" onclick="unduh('xlsx',this)">Unduh Excel</button></div>
+  <div id="tabel" class="scroll"></div>`;
+  muat();
+}
+const filter=()=>({bulan:val('bln'),id:val('kar')});
+async function muat(){
+  $('tabel').textContent='Memuat…';
+  const r=await call('report',filter());
+  const link=(u,t)=>/^https:/.test(u)?`<a target="_blank" href="${esc(u)}">${t}</a>`:'-';
+  $('tabel').innerHTML=r.length?`<table><tr>${['Tanggal','ID','Nama','Masuk','Pulang','Keterangan','Alasan','Bukti masuk','Bukti pulang'].map(h=>`<th>${h}</th>`).join('')}</tr>
+  ${r.map(x=>`<tr>${[0,1,2,3,4,6,7].map(i=>`<td>${esc(x[i])}</td>`).join('')}<td>${link(x[8],'Peta')} | ${link(x[9],'Foto')}</td><td>${link(x[10],'Peta')} | ${link(x[11],'Foto')}</td></tr>`).join('')}</table>`
+  :'Belum ada data untuk pilihan ini.';
+}
+async function unduh(format,btn){
+  btn.disabled=true;
+  try{
+    const f=await call('export',{...filter(),format});
+    const bytes=Uint8Array.from(atob(f.data),c=>c.charCodeAt(0));
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob([bytes])); a.download=f.name;
+    document.body.appendChild(a); a.click(); a.remove();
+  }finally{btn.disabled=false}
+}
+let ubah=false;
+async function karyawan(){
+  lastUsers=await call('users'); ubah=false;
+  $('isi').innerHTML=`<h2 id="judul">Tambah karyawan</h2><div class="row">
+  <label>ID<input id="kid" placeholder="KRY011"></label><label>Nama<input id="knama"></label><label>Jabatan<input id="kjab"></label>
+  <label>Password<input id="kpw" type="password" autocomplete="new-password"></label>
+  <label>Role<select id="krole"><option>karyawan</option><option>supervisor</option><option>admin</option></select></label>
+  <label>Aktif<select id="kaktif"><option>ya</option><option>tidak</option></select></label></div>
+  <div class="row"><button id="bs" onclick="simpan(this)">Tambah karyawan</button><button class="alt" onclick="karyawan()">Batal</button></div>
+  <div class="scroll"><table><tr><th>ID</th><th>Nama</th><th>Jabatan</th><th>Role</th><th>Aktif</th><th>Aksi</th></tr>
+  ${lastUsers.map((x,i)=>`<tr>${[x.id,x.nama,x.jabatan,x.role,x.aktif].map(v=>`<td>${esc(v)}</td>`).join('')}<td><button class="mini" onclick="pilih(${i})">Ubah</button> <button class="mini hapus" onclick="hapus(${i},this)">Hapus</button></td></tr>`).join('')}</table></div>`;
+}
+function pilih(i){
+  const x=lastUsers[i]; ubah=true;
+  for(const [k,v] of Object.entries({kid:x.id,knama:x.nama,kjab:x.jabatan,krole:x.role,kaktif:x.aktif,kpw:''}))$(k).value=v;
+  $('kid').readOnly=true; $('kpw').placeholder='Kosongkan jika tetap';
+  $('judul').textContent='Ubah karyawan '+x.id; $('bs').textContent='Simpan perubahan';
+  $('judul').scrollIntoView({behavior:'smooth'});
+}
+async function simpan(btn){
+  btn.disabled=true;
+  try{
+    await call('saveUser',{baru:!ubah,id:val('kid'),nama:val('knama'),jabatan:val('kjab'),password:val('kpw'),role:val('krole'),aktif:val('kaktif')});
+    alert('Data karyawan tersimpan'); karyawan();
+  }catch(e){btn.disabled=false}
+}
+async function hapus(i,btn){
+  const x=lastUsers[i];
+  if(!confirm(`Hapus ${x.nama} (${x.id})? Riwayat absensinya tetap tersimpan.`))return;
+  btn.disabled=true;
+  try{await call('deleteUser',{id:x.id}); karyawan()}catch(e){btn.disabled=false}
+}
+async function atur(){
+  const s=await call('settings');
+  $('isi').innerHTML=`<h2>Pengaturan jam kerja</h2>
+  <label>Jam masuk<input type="time" id="sm" value="${esc(s.masuk)}"></label>
+  <label>Jam pulang<input type="time" id="sp" value="${esc(s.pulang)}"></label>
+  <label>Toleransi terlambat (menit)<input type="number" min="0" id="st" value="${esc(s.toleransi)}"></label>
+  <button onclick="simpanAtur()">Simpan pengaturan</button>`;
+}
+async function simpanAtur(){
+  await call('saveSettings',{masuk:val('sm'),pulang:val('sp'),toleransi:val('st')});
+  alert('Pengaturan tersimpan');
+}
+loginView();
+</script></body></html>
